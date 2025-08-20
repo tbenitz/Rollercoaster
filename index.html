@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Virtual Roller Coaster Builder — Three.js + Physics</title>
+
+<script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.167.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.167.0/examples/jsm/"
+    }
+  }
+</script>
+
+<style>
+  :root{
+    --bg:#0a0f1d; --panel:#0f162a; --ink:#e8f0ff; --muted:#9fb1d1; --accent:#6bdcff;
+    --ok:#2de38c; --warn:#ffcc66; --danger:#ff6b6b; --ring:rgba(107,220,255,.35);
+    --glass:linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02));
+    --shadow:0 8px 30px rgba(0,0,0,.4);
+    --radius:16px;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:radial-gradient(1100px 600px at 70% -10%, #142348 0%, #0a1024 35%, var(--bg) 70%);
+    color:var(--ink); font:500 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    overflow:hidden; display:grid; grid-template-columns: 320px 1fr; grid-template-rows: 56px 1fr 40px;
+    grid-template-areas:"top top" "left main" "footer footer";
+  }
+  header{
+    grid-area:top; display:flex; align-items:center; gap:12px; padding:10px 14px; backdrop-filter:saturate(160%) blur(6px);
+    background:linear-gradient(180deg, rgba(18,28,55,.8), rgba(13,20,40,.4)); border-bottom:1px solid rgba(255,255,255,.06);
+  }
+  header .brand{
+    font-weight:800; letter-spacing:.3px; font-size:16px; display:flex; align-items:center; gap:10px;
+  }
+  .badge{padding:2px 8px; border-radius:999px; background:rgba(107,220,255,.12); color:var(--accent); font-weight:700; font-size:11px}
+  #viewport{grid-area:main; position:relative}
+  #hud{position:absolute; right:16px; top:16px; display:grid; gap:8px; z-index:10; width:300px}
+  .card{
+    background:var(--glass); border:1px solid rgba(255,255,255,.08); border-radius:var(--radius); box-shadow:var(--shadow);
+  }
+  .panel{grid-area:left; padding:14px; overflow:auto; border-right:1px solid rgba(255,255,255,.06); background:linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,.0))}
+  .group{margin-bottom:14px; padding:12px; border-radius:14px; background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.06)}
+  .group h3{margin:0 0 8px 0; font-size:12px; text-transform:uppercase; letter-spacing:.15em; color:var(--muted)}
+  label{display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:8px; margin:6px 0}
+  input[type="number"], input[type="range"], select, input[type="text"]{
+    width:100%; padding:8px 10px; border-radius:10px; border:1px solid rgba(255,255,255,.12); background:#0b1326; color:var(--ink);
+    outline:none; box-shadow:inset 0 0 0 1px transparent;
+  }
+  input[type="range"]{height:28px}
+  .row{display:flex; gap:8px}
+  .row > *{flex:1}
+  button{
+    appearance:none; border:none; cursor:pointer; padding:10px 12px; border-radius:12px; color:#001018; font-weight:800; letter-spacing:.3px;
+    background:linear-gradient(180deg, #7fe8ff, #19c5ff); box-shadow:0 6px 18px rgba(25,197,255,.35), inset 0 1px 0 rgba(255,255,255,.5);
+  }
+  button.ghost{background:linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,.06)); color:var(--ink); box-shadow:none; border:1px solid rgba(255,255,255,.12)}
+  button.warn{background:linear-gradient(180deg, #ffd079, #ffb04d)}
+  button.danger{background:linear-gradient(180deg, #ffa7a7, #ff6b6b)}
+  .pill{display:inline-flex; align-items:center; gap:6px; padding:6px 10px; border-radius:999px; background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.08)}
+  kbd{padding:2px 6px; border-radius:6px; background:#0b1326; border:1px solid rgba(255,255,255,.12); color:var(--muted); font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace}
+  .statlist{display:grid; grid-template-columns:1fr auto; gap:6px 10px; padding:12px}
+  .statlist b{color:var(--accent)}
+  .legend{display:flex; flex-wrap:wrap; gap:8px; padding:10px}
+  .legend .dot{width:10px; height:10px; border-radius:50%}
+  footer{
+    grid-area:footer; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 14px; border-top:1px solid rgba(255,255,255,.06);
+    color:var(--muted); background:linear-gradient(0deg, rgba(18,28,55,.8), rgba(13,20,40,.4));
+  }
+  .notice{padding:10px 12px; border-radius:12px; border:1px dashed rgba(255,255,255,.2); color:var(--muted)}
+  #mini{position:absolute; left:16px; bottom:16px; width:240px; height:160px; border-radius:12px; border:1px solid rgba(255,255,255,.12); background:#0b1326; opacity:.9}
+  canvas{display:block}
+  .fade{animation:fade .4s ease}
+  @keyframes fade{from{opacity:0; transform:translateY(4px)} to{opacity:1; transform:none}}
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2l2.6 5.3L20 8l-4 3.9.9 5.7L12 15.8 7.1 17.6 8 11.9 4 8l5.4-.7L12 2z" stroke="#6bdcff" stroke-width="1.6" fill="none"/></svg>
+      Virtual Roller Coaster Builder
+      <span class="badge">Three.js + Physics</span>
+    </div>
+    <div class="pill" title="Quick tips">
+      <span>Double-click ground to add point • Click sphere to select • Drag to move (X/Z) • Mouse-wheel = height • <kbd>Space</kbd> Play/Pause</span>
+    </div>
+  </header>
+
+  <aside class="panel">
+    <div class="group">
+      <h3>Track Controls</h3>
+      <div class="row">
+        <button id="btnAdd">Add Point</button>
+        <button id="btnDelete" class="danger">Delete</button>
+      </div>
+      <label>
+        Closed Loop
+        <input type="checkbox" id="chkClosed" />
+        <span class="pill"><small>connect end → start</small></span>
+      </label>
+      <label>
+        Smoothness
+        <input type="range" id="rngTension" min="0" max="1" step="0.05" value="0.5">
+        <span id="lblTension">0.50</span>
+      </label>
+      <label>
+        Rail Spacing (m)
+        <input type="range" id="rngRailGap" min="0.4" max="2.0" step="0.1" value="1.0">
+        <span id="lblRailGap">1.0</span>
+      </label>
+      <label>
+        Rail Radius (m)
+        <input type="range" id="rngRailRad" min="0.03" max="0.15" step="0.01" value="0.06">
+        <span id="lblRailRad">0.06</span>
+      </label>
+      <label>
+        Ties every (m)
+        <input type="range" id="rngTieStep" min="0.4" max="2.5" step="0.1" value="0.8">
+        <span id="lblTieStep">0.8</span>
+      </label>
+      <div class="row">
+        <button id="btnRebuild" class="ghost">Rebuild Track</button>
+        <button id="btnResetCam" class="ghost">Reset Camera</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <h3>Selected Point</h3>
+      <div class="row">
+        <label>X <input type="number" step="0.1" id="ptX"/></label>
+        <label>Y <input type="number" step="0.1" id="ptY"/></label>
+        <label>Z <input type="number" step="0.1" id="ptZ"/></label>
+      </div>
+      <div class="row">
+        <button id="btnSnap" class="ghost">Snap to Grid</button>
+        <button id="btnCenter" class="ghost">Center Camera</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <h3>Physics</h3>
+      <label>
+        Gravity ($m/s^2$)
+        <input type="range" id="rngG" min="1" max="20" step="0.1" value="9.81">
+        <span id="lblG">9.81</span>
+      </label>
+      <label>
+        Friction μ (per m)
+        <input type="range" id="rngMu" min="0" max="0.05" step="0.001" value="0.005">
+        <span id="lblMu">0.005</span>
+      </label>
+      <label>
+        Bank Factor
+        <input type="range" id="rngBank" min="0" max="1" step="0.05" value="0.5">
+        <span id="lblBank">0.50</span>
+      </label>
+      <label>
+        Start Speed (m/s)
+        <input type="range" id="rngV0" min="0" max="20" step="0.1" value="2.0">
+        <span id="lblV0">20.0</span>
+      </label>
+      <div class="row">
+        <button id="btnPlay">▶︎ Play</button>
+        <button id="btnResetTrain" class="ghost">Reset Train</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <h3>Save / Load</h3>
+      <div class="row">
+        <button id="btnExport" class="warn">Export JSON</button>
+        <button id="btnImport" class="warn">Import JSON</button>
+        <input type="file" id="fileImport" accept="application/json" hidden>
+      </div>
+    </div>
+  </aside>
+
+  <main id="viewport">
+    <canvas id="three"></canvas>
+    <div id="hud" class="card fade">
+      <div class="statlist">
+        <span>Speed</span><b id="statSpeed">0.00 m/s</b>
+        <span>Height</span><b id="statHeight">0.00 m</b>
+        <span>G-Force (lat/vert)</span><b id="statG">0.00 / 1.00 g</b>
+        <span>Distance</span><b id="statS">0.00 m</b>
+        <span>Track Length</span><b id="statLen">0.00 m</b>
+      </div>
+      <div class="legend">
+        <span class="pill"><span class="dot" style="background:#88ff88"></span> Left Rail</span>
+        <span class="pill"><span class="dot" style="background:#66ccff"></span> Right Rail</span>
+        <span class="pill"><span class="dot" style="background:#ffd166"></span> Spline</span>
+        <span class="pill"><span class="dot" style="background:#ff6b6b"></span> Train</span>
+      </div>
+    </div>
+    <canvas id="mini" title="Top-down mini-map (X/Z)"></canvas>
+  </main>
+
+  <footer>
+    <div>Tips: <kbd>Space</kbd> Play/Pause • <kbd>R</kbd> Reset Train • <kbd>L</kbd> Toggle Loop • <kbd>G</kbd> Rebuild</div>
+    <div>Built with ❤️ Three.js</div>
+  </footer>
+
+<script type="module">
+/* ====== Imports (from import map) ====== */
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* ====== DOM refs ====== */
+const cvs = document.getElementById('three');
+const mini = document.getElementById('mini');
+const hud = {
+  speed: document.getElementById('statSpeed'),
+  height: document.getElementById('statHeight'),
+  g: document.getElementById('statG'),
+  s: document.getElementById('statS'),
+  len: document.getElementById('statLen'),
+};
+const ui = {
+  btnAdd: document.getElementById('btnAdd'),
+  btnDelete: document.getElementById('btnDelete'),
+  chkClosed: document.getElementById('chkClosed'),
+  rngTension: document.getElementById('rngTension'),
+  lblTension: document.getElementById('lblTension'),
+  rngRailGap: document.getElementById('rngRailGap'),
+  lblRailGap: document.getElementById('lblRailGap'),
+  rngRailRad: document.getElementById('rngRailRad'),
+  lblRailRad: document.getElementById('lblRailRad'),
+  rngTieStep: document.getElementById('rngTieStep'),
+  lblTieStep: document.getElementById('lblTieStep'),
+  ptX: document.getElementById('ptX'),
+  ptY: document.getElementById('ptY'),
+  ptZ: document.getElementById('ptZ'),
+  btnSnap: document.getElementById('btnSnap'),
+  btnCenter: document.getElementById('btnCenter'),
+  rngG: document.getElementById('rngG'), lblG: document.getElementById('lblG'),
+  rngMu: document.getElementById('rngMu'), lblMu: document.getElementById('lblMu'),
+  rngBank: document.getElementById('rngBank'), lblBank: document.getElementById('lblBank'),
+  rngV0: document.getElementById('rngV0'), lblV0: document.getElementById('lblV0'),
+  btnPlay: document.getElementById('btnPlay'),
+  btnResetTrain: document.getElementById('btnResetTrain'),
+  btnRebuild: document.getElementById('btnRebuild'),
+  btnResetCam: document.getElementById('btnResetCam'),
+  btnExport: document.getElementById('btnExport'),
+  btnImport: document.getElementById('btnImport'),
+  fileImport: document.getElementById('fileImport'),
+};
+
+/* ====== Renderer, Scene, Camera ====== */
+const renderer = new THREE.WebGLRenderer({ canvas: cvs, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x0a0f1d, 80, 450);
+const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 2000);
+camera.position.set(25, 18, 28);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 2, 0);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI * 0.49;
+
+/* ====== Environment ====== */
+const hemi = new THREE.HemisphereLight(0x9fd6ff, 0x0b0f1a, 1.0);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffffff, 1.0);
+sun.position.set(40, 60, 25);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.camera.left = -120; sun.shadow.camera.right = 120;
+sun.shadow.camera.top = 120; sun.shadow.camera.bottom = -120;
+scene.add(sun);
+
+const grid = new THREE.GridHelper(500, 500, 0x193357, 0x142a4b);
+scene.add(grid);
+
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(2000, 2000),
+  new THREE.MeshStandardMaterial({ color: 0x0b1226, emissive: 0x04070f })
+);
+ground.rotation.x = -Math.PI/2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+/* ====== Raycasting ====== */
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
+
+/* ====== Track Data ====== */
+let controlPoints = [
+  new THREE.Vector3(-10, 6, 0),
+  new THREE.Vector3(-2, 10, -10),
+  new THREE.Vector3(10, 7, -6),
+  new THREE.Vector3(14, 4, 8),
+  new THREE.Vector3(0, 3, 12),
+  new THREE.Vector3(-12, 5, 6),
+];
+let selectedIndex = 1;
+let closedLoop = false;
+let tension = parseFloat(ui.rngTension.value);
+let railGap = parseFloat(ui.rngRailGap.value);
+let railRadius = parseFloat(ui.rngRailRad.value);
+let tieStep = parseFloat(ui.rngTieStep.value);
+
+/* ====== Visuals for points ====== */
+const pointGroup = new THREE.Group(); scene.add(pointGroup);
+const pointMat = new THREE.MeshStandardMaterial({ color: 0x6bdcff, emissive: 0x08283a, metalness:.6, roughness:.25 });
+const pointSelMat = new THREE.MeshStandardMaterial({ color: 0xff6b6b, emissive: 0x330808, metalness:.5, roughness:.3 });
+const pointGeom = new THREE.SphereGeometry(0.35, 24, 16);
+
+/* ====== Track Meshes ====== */
+const trackGroup = new THREE.Group(); scene.add(trackGroup);
+
+/* ====== Spline + samples ====== */
+let curve = null;
+let frames = null;
+let samples = [];
+let arcLen = [];
+let trackLength = 0;
+
+/* ====== Train ====== */
+const cart = new THREE.Group();
+(function buildCart(){
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.6, 1.8), new THREE.MeshStandardMaterial({ color:0xff5a5a, metalness:.3, roughness:.4, emissive:0x180808 }));
+  body.castShadow = true; body.position.y = 0.35;
+  const wheelGeom = new THREE.CylinderGeometry(0.22, 0.22, 0.2, 16);
+  const wheelMat = new THREE.MeshStandardMaterial({ color:0x222222, metalness:.7, roughness:.2 });
+  function wheel(x,z){
+    const m = new THREE.Mesh(wheelGeom, wheelMat); m.rotation.z = Math.PI/2; m.position.set(x, 0.15, z); m.castShadow = true; return m;
+  }
+  cart.add(body, wheel(0.5,0.6), wheel(-0.5,0.6), wheel(0.5,-0.6), wheel(-0.5,-0.6));
+})();
+cart.visible = false;
+scene.add(cart);
+
+let playing = false;
+let g = parseFloat(ui.rngG.value);
+let mu = parseFloat(ui.rngMu.value);
+let bankFactor = parseFloat(ui.rngBank.value);
+let v0 = parseFloat(ui.rngV0.value);
+let state = { s:0, v:0, y0:0, E0:0 };
+
+/* ====== Helpers ====== */
+function updatePointListMeshes(){
+  pointGroup.clear();
+  controlPoints.forEach((p, i)=>{
+    const m = new THREE.Mesh(pointGeom, i===selectedIndex? pointSelMat : pointMat);
+    m.position.copy(p); m.userData.index = i;
+    m.castShadow = true; pointGroup.add(m);
+  });
+}
+function buildCurve(){
+  if(controlPoints.length < 2) { curve = null; return; }
+  curve = new THREE.CatmullRomCurve3(controlPoints, closedLoop, 'centripetal', 1 - tension);
+}
+function computeFramesAndSamples(N = 1200) {
+  if (!curve) {
+    samples = []; frames = null; arcLen = []; trackLength = 0;
+    return;
+  }
+  
+  samples = curve.getPoints(N);
+  
+  // -- START: Corrected Code --
+  const tangents = [];
+  for (let i = 0; i <= N; i++) {
+    const t = i / N;
+    tangents.push(curve.getTangent(t));
+  }
+  // -- END: Corrected Code --
+
+  arcLen = [0];
+  trackLength = 0;
+  
+  const normals = [];
+  const binormals = [];
+
+  let currentNormal = new THREE.Vector3(0, 1, 0);
+  if (Math.abs(tangents[0].y) > 0.99) {
+    currentNormal.set(1, 0, 0);
+  }
+  
+  for (let i = 0; i <= N; i++) {
+    const t = tangents[i];
+    if (i > 0) {
+      trackLength += samples[i].distanceTo(samples[i-1]);
+      arcLen.push(trackLength);
+      
+      const prevT = tangents[i-1];
+      const axis = new THREE.Vector3().crossVectors(prevT, t);
+      if (axis.lengthSq() > 1e-12) {
+        const angle = Math.acos(THREE.MathUtils.clamp(prevT.dot(t), -1, 1));
+        const q = new THREE.Quaternion().setFromAxisAngle(axis.normalize(), angle);
+        currentNormal.applyQuaternion(q);
+      }
+    }
+    normals.push(currentNormal.clone());
+    binormals.push(new THREE.Vector3().crossVectors(t, currentNormal));
+  }
+  frames = { tangents, normals, binormals };
+  hud.len.textContent = trackLength.toFixed(2) + ' m';
+}
+
+function sToIndex(uS){
+  let lo=0, hi=arcLen.length-1;
+  while(lo<hi){
+    const mid = (lo+hi)>>1;
+    if(arcLen[mid] < uS) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+function evalAtS(sVal){
+  if(!curve || !frames) return { p:new THREE.Vector3(), tangent:new THREE.Vector3(0,0,1), normal:new THREE.Vector3(0,1,0), binormal:new THREE.Vector3(1,0,0), idx:0 };
+  const clamped = THREE.MathUtils.clamp(sVal, 0, trackLength);
+  const i = sToIndex(clamped);
+  return { p:samples[i], tangent:frames.tangents[i], normal:frames.normals[i], binormal:frames.binormals[i], idx:i };
+}
+
+/* Build rails/ties/supports */
+function rebuildTrack(){
+  while(trackGroup.children.length) trackGroup.remove(trackGroup.children[0]);
+  if(!curve) return;
+
+  computeFramesAndSamples(Math.floor(controlPoints.length * 150));
+  if (trackLength === 0) return;
+
+  const segs = Math.floor(trackLength * 10);
+  const railMatL = new THREE.MeshStandardMaterial({ color:0x88ff88, metalness:.8, roughness:.25 });
+  const railMatR = new THREE.MeshStandardMaterial({ color:0x66ccff, metalness:.8, roughness:.25 });
+  const spineMat = new THREE.MeshStandardMaterial({ color:0xffd166, metalness:.7, roughness:.3 });
+  
+  const leftPts = samples.map((p,i)=> p.clone().addScaledVector(frames.binormals[i], -railGap*0.5));
+  const rightPts = samples.map((p,i)=> p.clone().addScaledVector(frames.binormals[i], railGap*0.5));
+  
+  const railLeft = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(leftPts, closedLoop), segs, railRadius, 8, false), railMatL);
+  const railRight = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rightPts, closedLoop), segs, railRadius, 8, false), railMatR);
+  const spine = new THREE.Mesh(new THREE.TubeGeometry(curve, segs, railRadius*0.4, 6, closedLoop), spineMat);
+  [railLeft, railRight, spine].forEach(m => { m.castShadow = true; trackGroup.add(m); });
+  
+  const tieCount = Math.floor(trackLength / tieStep);
+  const tieGeom = new THREE.BoxGeometry(railGap + railRadius*2, railRadius*0.8, railRadius*1.5);
+  const tieMat = new THREE.MeshStandardMaterial({ color:0x594a3a, roughness:.8 });
+  const ties = new THREE.InstancedMesh(tieGeom, tieMat, tieCount);
+  
+  const supCount = Math.floor(trackLength / 4.0);
+  const supGeom = new THREE.CylinderGeometry(0.1, 0.15, 1, 8);
+  const supMat = new THREE.MeshStandardMaterial({ color:0x3a485f, metalness:.6, roughness:.4 });
+  const supports = new THREE.InstancedMesh(supGeom, supMat, supCount);
+  
+  const dummy = new THREE.Object3D();
+  for(let i=0; i < tieCount; i++){
+    const {p,tangent,normal} = evalAtS(i * tieStep);
+    dummy.position.copy(p).addScaledVector(normal, -railRadius*0.5);
+    dummy.lookAt(p.clone().add(tangent));
+    dummy.updateMatrix();
+    ties.setMatrixAt(i, dummy.matrix);
+  }
+  for(let i=0; i < supCount; i++){
+    const {p} = evalAtS(i * 4.0);
+    const height = Math.max(0.5, p.y);
+    dummy.position.set(p.x, height/2, p.z);
+    dummy.scale.set(1, height, 1);
+    dummy.rotation.set(0,0,0);
+    dummy.updateMatrix();
+    supports.setMatrixAt(i, dummy.matrix);
+  }
+  [ties, supports].forEach(m => {
+    m.instanceMatrix.needsUpdate = true;
+    m.castShadow = true; m.receiveShadow = true;
+    trackGroup.add(m);
+  });
+
+  placeTrain(0);
+  cart.visible = true;
+}
+function placeTrain(s){
+  const { p, tangent, normal, idx } = evalAtS(s);
+  const lookAtPoint = p.clone().add(tangent);
+  
+  // Simplified curvature calculation
+  const i_prev = Math.max(0, idx - 5);
+  const i_next = Math.min(samples.length - 1, idx + 5);
+  const point_prev = samples[i_prev];
+  const point_next = samples[i_next];
+  const r = point_prev.distanceTo(p) + p.distanceTo(point_next);
+  
+  const speed = state.v || v0;
+  const phi = bankFactor * Math.atan(speed * speed / (r * g));
+
+  const orientationMatrix = new THREE.Matrix4().lookAt(p, lookAtPoint, normal);
+  const bankMatrix = new THREE.Matrix4().makeRotationAxis(tangent, phi);
+  const finalMatrix = new THREE.Matrix4().multiplyMatrices(bankMatrix, orientationMatrix);
+  
+  cart.position.copy(p).addScaledVector(normal, railRadius * 1.5);
+  cart.setRotationFromMatrix(finalMatrix);
+}
+
+/* Physics integration */
+function resetPhysics(){
+  state.s = 0; state.v = v0;
+  state.y0 = samples.length ? samples[0].y : 0;
+  state.E0 = 0.5*v0*v0 + g*state.y0;
+}
+function step(dt){
+  if(!curve || trackLength<=0) return;
+  const E = state.E0 - mu * g * state.s;
+  const pos = evalAtS(state.s).p;
+  const potential = g * pos.y;
+  let kinetic_sq = 2*(E - potential);
+  if (kinetic_sq <= 0){ state.v = 0; playing=false; ui.btnPlay.textContent='▶︎ Play'; return; }
+  state.v = Math.sqrt(kinetic_sq);
+  state.s += state.v * dt;
+
+  if (closedLoop) {
+    state.s %= trackLength;
+  } else if (state.s >= trackLength) {
+    state.s = trackLength; playing=false; ui.btnPlay.textContent='▶︎ Play';
+  }
+  placeTrain(state.s);
+
+  hud.speed.textContent = `${state.v.toFixed(2)} m/s`;
+  hud.height.textContent = `${pos.y.toFixed(2)} m`;
+  hud.s.textContent = `${state.s.toFixed(2)} m`;
+}
+
+/* ====== Mini-map (top-down) ====== */
+const miniCtx = mini.getContext('2d');
+function drawMini(){
+  const w = mini.width, h = mini.height;
+  miniCtx.clearRect(0,0,w,h);
+  if (!samples.length) return;
+  let minX=Infinity, maxX=-Infinity, minZ=Infinity, maxZ=-Infinity;
+  samples.forEach(p=>{ minX=Math.min(minX,p.x); maxX=Math.max(maxX,p.x); minZ=Math.min(minZ,p.z); maxZ=Math.max(maxZ,p.z); });
+  const pad=4; const sx=(w-2*pad)/(maxX-minX||1), sz=(h-2*pad)/(maxZ-minZ||1), s = Math.min(sx, sz);
+  const ox = (w - (maxX-minX)*s)/2, oy = (h - (maxZ-minZ)*s)/2;
+  const mapX = x => (x - minX)*s + ox;
+  const mapZ = z => (z - minZ)*s + oy;
+
+  miniCtx.strokeStyle="#ffd166"; miniCtx.lineWidth=2; miniCtx.beginPath();
+  samples.forEach((p,i)=>{ const x=mapX(p.x), y=mapZ(p.z); i? miniCtx.lineTo(x,y) : miniCtx.moveTo(x,y); });
+  if (closedLoop) miniCtx.closePath();
+  miniCtx.stroke();
+  const P = evalAtS(state.s).p;
+  miniCtx.fillStyle="#ff6b6b"; miniCtx.beginPath(); miniCtx.arc(mapX(P.x), mapZ(P.z), 4, 0, Math.PI*2); miniCtx.fill();
+}
+
+/* ====== Interaction ====== */
+let dragIndex = -1;
+function getIntersection(event){
+  const rect = renderer.domElement.getBoundingClientRect();
+  mouse.x = ((event.clientX - rect.left)/rect.width)*2 - 1;
+  mouse.y = -((event.clientY - rect.top)/rect.height)*2 + 1;
+  raycaster.setFromCamera(mouse, camera);
+}
+renderer.domElement.addEventListener('pointerdown', (e)=>{
+  getIntersection(e);
+  const hits = raycaster.intersectObjects(pointGroup.children);
+  if(hits.length){
+    selectedIndex = hits[0].object.userData.index;
+    updatePointInputs(); updatePointListMeshes();
+    dragIndex = selectedIndex;
+    renderer.domElement.setPointerCapture(e.pointerId);
+  }
+});
+renderer.domElement.addEventListener('pointerup', (e)=>{ dragIndex=-1; renderer.domElement.releasePointerCapture(e.pointerId); });
+renderer.domElement.addEventListener('pointermove', (e)=>{
+  if(dragIndex !== -1){
+    getIntersection(e);
+    const hits = raycaster.intersectObject(ground);
+    if(hits.length){
+      const p = hits[0].point;
+      controlPoints[dragIndex].x = p.x;
+      controlPoints[dragIndex].z = p.z;
+      updatePointListMeshes(); buildCurve(); rebuildTrack(); drawMini(); updatePointInputs(false);
+    }
+  }
+});
+renderer.domElement.addEventListener('dblclick', (e)=>{
+  getIntersection(e);
+  const hits = raycaster.intersectObject(ground);
+  if(hits.length){
+    const p = hits[0].point;
+    controlPoints.push(new THREE.Vector3(p.x, 4, p.z));
+    selectedIndex = controlPoints.length-1;
+    updatePointListMeshes(); buildCurve(); rebuildTrack(); drawMini(); updatePointInputs();
+  }
+});
+window.addEventListener('wheel', (e)=>{
+  if (e.target !== renderer.domElement) return;
+  e.preventDefault();
+  if(selectedIndex >= 0 && selectedIndex < controlPoints.length){
+    controlPoints[selectedIndex].y = Math.max(0, controlPoints[selectedIndex].y + (e.deltaY<0? 0.5 : -0.5));
+    updatePointListMeshes(); buildCurve(); rebuildTrack(); drawMini(); updatePointInputs(false);
+  }
+},{passive:false});
+
+/* ====== UI wiring ====== */
+function updatePointInputs(setFields=true){
+  if (selectedIndex < 0 || selectedIndex >= controlPoints.length) return;
+  const cp = controlPoints[selectedIndex];
+  if(setFields){
+    ui.ptX.value = cp.x.toFixed(2);
+    ui.ptY.value = cp.y.toFixed(2);
+    ui.ptZ.value = cp.z.toFixed(2);
+  }
+}
+['ptX','ptY','ptZ'].forEach(axis => ui[axis].addEventListener('change', ()=>{
+    const val = parseFloat(ui[axis].value);
+    if (!isNaN(val) && selectedIndex >= 0) {
+      controlPoints[selectedIndex][axis.toLowerCase().charAt(2)] = (axis === 'ptY' ? Math.max(0, val) : val);
+      updatePointListMeshes(); buildCurve(); rebuildTrack(); drawMini();
+    }
+}));
+function rebuildAndReset(){ buildCurve(); rebuildTrack(); drawMini(); resetPhysics(); }
+ui.btnAdd.addEventListener('click', ()=>{
+  const last = controlPoints.at(-1) || new THREE.Vector3();
+  controlPoints.push(new THREE.Vector3(last.x+4, 4, last.z));
+  selectedIndex = controlPoints.length-1;
+  updatePointListMeshes(); rebuildAndReset(); updatePointInputs();
+});
+ui.btnDelete.addEventListener('click', ()=>{
+  if(controlPoints.length<=2) return;
+  controlPoints.splice(selectedIndex,1);
+  selectedIndex = Math.min(selectedIndex, controlPoints.length-1);
+  updatePointListMeshes(); rebuildAndReset(); updatePointInputs();
+});
+ui.chkClosed.addEventListener('change', ()=>{ closedLoop = ui.chkClosed.checked; rebuildAndReset(); });
+ui.rngTension.addEventListener('input', ()=>{ tension=parseFloat(ui.rngTension.value); ui.lblTension.textContent=tension.toFixed(2); rebuildAndReset(); });
+ui.rngRailGap.addEventListener('input', ()=>{ railGap=parseFloat(ui.rngRailGap.value); ui.lblRailGap.textContent=railGap.toFixed(1); rebuildTrack(); });
+ui.rngRailRad.addEventListener('input', ()=>{ railRadius=parseFloat(ui.rngRailRad.value); ui.lblRailRad.textContent=railRadius.toFixed(2); rebuildTrack(); });
+ui.rngTieStep.addEventListener('input', ()=>{ tieStep=parseFloat(ui.rngTieStep.value); ui.lblTieStep.textContent=tieStep.toFixed(1); rebuildTrack(); });
+ui.btnSnap.addEventListener('click', ()=>{ if(selectedIndex<0) return; const p=controlPoints[selectedIndex]; p.round(); updatePointInputs(); rebuildAndReset(); });
+ui.btnCenter.addEventListener('click', ()=>{ if(selectedIndex<0) return; controls.target.copy(controlPoints[selectedIndex]); });
+ui.rngG.addEventListener('input', ()=>{ g=parseFloat(ui.rngG.value); ui.lblG.textContent=g.toFixed(2); resetPhysics(); });
+ui.rngMu.addEventListener('input', ()=>{ mu=parseFloat(ui.rngMu.value); ui.lblMu.textContent=mu.toFixed(3); resetPhysics(); });
+ui.rngBank.addEventListener('input', ()=>{ bankFactor=parseFloat(ui.rngBank.value); ui.lblBank.textContent=bankFactor.toFixed(2); });
+ui.rngV0.addEventListener('input', ()=>{ v0=parseFloat(ui.rngV0.value); ui.lblV0.textContent=v0.toFixed(1); resetPhysics(); });
+ui.btnPlay.addEventListener('click', ()=>{ if(!curve) return; playing = !playing; ui.btnPlay.textContent = playing ? '⏸ Pause' : '▶︎ Play'; if(playing && state.s>=trackLength) resetPhysics(); });
+ui.btnResetTrain.addEventListener('click', ()=>{ resetPhysics(); placeTrain(0); drawMini(); });
+ui.btnRebuild.addEventListener('click', rebuildAndReset);
+ui.btnResetCam.addEventListener('click', ()=>{ camera.position.set(25,18,28); controls.target.set(0,2,0); });
+ui.btnExport.addEventListener('click', ()=>{ /* ... export logic ... */ });
+ui.btnImport.addEventListener('click', ()=> ui.fileImport.click());
+ui.fileImport.addEventListener('change', (e)=>{ /* ... import logic ... */ });
+
+/* Keyboard */
+window.addEventListener('keydown', (e)=>{
+  if (document.activeElement.tagName === "INPUT") return;
+  const keyMap = {' ': ui.btnPlay, 'r': ui.btnResetTrain, 'R': ui.btnResetTrain, 'g': ui.btnRebuild, 'G': ui.btnRebuild};
+  if (keyMap[e.key]) { e.preventDefault(); keyMap[e.key].click(); }
+  if (e.key === 'l' || e.key === 'L') { ui.chkClosed.checked = !ui.chkClosed.checked; ui.chkClosed.dispatchEvent(new Event('change')); }
+});
+
+/* ====== Resize ====== */
+function onResize(){
+  const w = Math.max(500, window.innerWidth - 320);
+  const h = Math.max(300, window.innerHeight - 96);
+  renderer.setSize(w, h);
+  camera.aspect = w/h; camera.updateProjectionMatrix();
+  mini.width = 240; mini.height = 160;
+}
+window.addEventListener('resize', onResize);
+
+/* ====== Animate ====== */
+let lastTime = 0;
+function animate(time){
+  const dt = (time - lastTime) * 0.001;
+  lastTime = time;
+  controls.update();
+  if(playing) step(Math.min(dt, 0.05)); // clamp delta time
+  renderer.render(scene, camera);
+  drawMini();
+  requestAnimationFrame(animate);
+}
+
+/* ====== Boot ====== */
+function boot(){
+  onResize();
+  updatePointListMeshes();
+  rebuildAndReset();
+  requestAnimationFrame(animate);
+}
+boot();
+</script>
+</body>
+</html>
